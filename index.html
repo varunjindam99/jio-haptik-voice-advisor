@@ -81,15 +81,29 @@
         const micBtn = document.getElementById('mic-btn');
         const statusEl = document.getElementById('status');
 
-        const freshSessionId = (window.crypto && crypto.randomUUID)
-            ? crypto.randomUUID()
-            : 'session-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-        dfMessenger.setAttribute('session-id', freshSessionId);
-
-        let dfReady = false;
+        let widgetInitialized = false;
         let voiceMode = false;
         let isListening = false;
         let selectedVoice = null;
+
+        function markWidgetReady() {
+            if (widgetInitialized) return;
+            widgetInitialized = true;
+            statusEl.textContent = "Voice assistant ready";
+            if (typeof dfMessenger.startNewSession === 'function') {
+                dfMessenger.startNewSession({ retainHistory: false });
+            }
+        }
+
+        // Detect readiness immediately even if df-messenger-loaded already fired
+        if (typeof dfMessenger.sendRequest === 'function') {
+            markWidgetReady();
+        } else if (window.customElements && customElements.whenDefined) {
+            customElements.whenDefined('df-messenger').then(() => {
+                setTimeout(markWidgetReady, 150);
+            });
+        }
+        window.addEventListener('df-messenger-loaded', markWidgetReady);
 
         function loadNaturalVoice() {
             if (!('speechSynthesis' in window)) return;
@@ -118,3 +132,156 @@
 
             setTimeout(() => {
                 window.speechSynthesis.resume();
+                const utterance = new SpeechSynthesisUtterance(text);
+                if (selectedVoice) {
+                    utterance.voice = selectedVoice;
+                    utterance.lang = selectedVoice.lang;
+                } else {
+                    utterance.lang = 'en-IN';
+                }
+                utterance.rate = 0.96;
+                utterance.pitch = 1.0;
+
+                utterance.onstart = () => {
+                    statusEl.textContent = "Advisor is speaking...";
+                };
+                utterance.onend = () => {
+                    statusEl.textContent = "Voice assistant ready";
+                };
+                utterance.onerror = (err) => {
+                    statusEl.textContent = "Audio playback blocked (" + err.error + "). Click anywhere on the page and try again.";
+                };
+
+                window.speechSynthesis.speak(utterance);
+            }, 60);
+        }
+
+        window.addEventListener('df-messenger-error', (event) => {
+            voiceMode = false;
+            statusEl.textContent = "Connection error with Dialogflow. Please refresh and try again.";
+            console.error('Dialogflow error:', event.detail);
+        });
+
+        window.addEventListener('df-chat-open-changed', (event) => {
+            if (event.detail && event.detail.isOpen) {
+                voiceMode = false;
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                }
+            }
+        });
+
+        window.addEventListener('df-user-input-entered', () => {
+            voiceMode = false;
+        });
+
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        if (!SpeechRecognition) {
+            statusEl.textContent = "Voice recognition requires Google Chrome or Microsoft Edge.";
+            micBtn.disabled = true;
+        } else {
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'en-IN';
+            recognition.interimResults = false;
+            recognition.maxAlternatives = 1;
+
+            micBtn.addEventListener('click', () => {
+                if (isListening) {
+                    recognition.stop();
+                    return;
+                }
+
+                voiceMode = true;
+
+                if (chatBubble && typeof chatBubble.closeChat === 'function') {
+                    chatBubble.closeChat();
+                }
+
+                if ('speechSynthesis' in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+                    window.speechSynthesis.cancel();
+                }
+
+                try {
+                    recognition.start();
+                } catch (err) {
+                    statusEl.textContent = "Mic busy—please tap again.";
+                }
+            });
+
+            recognition.onstart = () => {
+                isListening = true;
+                micBtn.classList.add('listening');
+                micBtn.textContent = "Listening... (Tap to stop)";
+                statusEl.textContent = "Listening — speak your question now...";
+            };
+
+            recognition.onspeechstart = () => {
+                statusEl.textContent = "Hearing your voice...";
+            };
+
+            recognition.onresult = (event) => {
+                const transcript = event.results[0][0].transcript;
+                statusEl.textContent = `You said: "${transcript}" — waiting for advisor...`;
+
+                if (typeof dfMessenger.sendRequest !== 'function') {
+                    statusEl.textContent = "Widget is still loading—please try again in 2 seconds.";
+                    voiceMode = false;
+                    return;
+                }
+
+                dfMessenger.sendRequest('query', transcript);
+            };
+
+            recognition.onerror = (event) => {
+                voiceMode = false;
+                if (event.error === 'not-allowed') {
+                    statusEl.textContent = "Microphone blocked. Click the tune icon in Chrome's address bar and set Microphone to Allow.";
+                } else if (event.error === 'no-speech') {
+                    statusEl.textContent = "No speech detected. Check your laptop mic and speak closer.";
+                } else {
+                    statusEl.textContent = `Mic error: ${event.error}. Please try again.`;
+                }
+            };
+
+            recognition.onend = () => {
+                isListening = false;
+                micBtn.classList.remove('listening');
+                micBtn.textContent = "Tap to Speak";
+            };
+        }
+
+        window.addEventListener('df-response-received', (event) => {
+            if (!voiceMode) return;
+
+            let replyText = '';
+            const rawMessages =
+                event.detail?.raw?.queryResult?.responseMessages ||
+                event.detail?.response?.queryResult?.responseMessages ||
+                [];
+
+            rawMessages.forEach((msg) => {
+                if (msg.text && Array.isArray(msg.text.text)) {
+                    replyText += msg.text.text.join(' ') + ' ';
+                }
+            });
+
+            if (!replyText.trim()) {
+                const fallbackMessages = event.detail?.data?.messages || event.detail?.messages || [];
+                fallbackMessages.forEach((msg) => {
+                    if (typeof msg.text === 'string') {
+                        replyText += msg.text + ' ';
+                    } else if (Array.isArray(msg.text)) {
+                        replyText += msg.text.join(' ') + ' ';
+                    }
+                });
+            }
+
+            if (replyText.trim()) {
+                voiceMode = false;
+                speakText(replyText.trim());
+            }
+        });
+    </script>
+</body>
+</html>
