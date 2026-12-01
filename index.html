@@ -82,7 +82,6 @@
         const statusEl = document.getElementById('status');
 
         let widgetInitialized = false;
-        let chatStartersShown = false;
         let voiceMode = false;
         let isListening = false;
         let selectedVoice = null;
@@ -96,6 +95,7 @@
             }
         }
 
+        // Detect readiness immediately even if df-messenger-loaded already fired
         if (typeof dfMessenger.sendRequest === 'function') {
             markWidgetReady();
         } else if (window.customElements && customElements.whenDefined) {
@@ -104,33 +104,6 @@
             });
         }
         window.addEventListener('df-messenger-loaded', markWidgetReady);
-
-        function showChatStarters() {
-            if (chatStartersShown) return;
-            chatStartersShown = true;
-
-            setTimeout(() => {
-                if (typeof dfMessenger.renderCustomText === 'function') {
-                    dfMessenger.renderCustomText(
-                        "Hello! I am your virtual advisor for our 8,250-acre integrated township. Choose a topic below or type your question:",
-                        true
-                    );
-                }
-                if (typeof dfMessenger.renderCustomCard === 'function') {
-                    dfMessenger.renderCustomCard([
-                        {
-                            type: "chips",
-                            options: [
-                                { text: "Tell me about the township" },
-                                { text: "Property configurations & pricing" },
-                                { text: "Township amenities" },
-                                { text: "Book a site visit" }
-                            ]
-                        }
-                    ]);
-                }
-            }, 250);
-        }
 
         function loadNaturalVoice() {
             if (!('speechSynthesis' in window)) return;
@@ -195,15 +168,10 @@
                 if ('speechSynthesis' in window) {
                     window.speechSynthesis.cancel();
                 }
-                showChatStarters();
             }
         });
 
         window.addEventListener('df-user-input-entered', () => {
-            voiceMode = false;
-        });
-
-        window.addEventListener('df-chip-clicked', () => {
             voiceMode = false;
         });
 
