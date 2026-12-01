@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Jio Haptik - Real Estate Voice Advisor</title>
+    <title>Jio Haptik - Real Estate Virtual Advisor</title>
     <link rel="stylesheet" href="https://www.gstatic.com/dialogflow-console/fast/df-messenger/prod/v1/themes/df-messenger-default.css">
     <script src="https://www.gstatic.com/dialogflow-console/fast/df-messenger/prod/v1/df-messenger.js"></script>
     <style>
@@ -30,6 +30,7 @@
             border-radius: 30px;
             cursor: pointer;
             box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+            transition: background-color 0.2s ease;
         }
         #mic-btn.listening { background-color: #d93025; }
         #status { margin-top: 12px; font-size: 14px; color: #333; font-weight: bold; }
@@ -43,7 +44,7 @@
 </head>
 <body>
     <h1>Jio Haptik Virtual Advisor</h1>
-    <p>Welcome to our 8,250-acre integrated township. Click <strong>Tap to Speak</strong> below to talk with the voice assistant, or use the chat widget in the bottom-right corner.</p>
+    <p>Welcome to our 8,250-acre integrated township. Click <strong>Tap to Speak</strong> for a voice conversation, or click the chat icon in the bottom-right corner for text chat.</p>
 
     <button id="mic-btn">Tap to Speak</button>
     <div id="status">Voice assistant ready</div>
@@ -54,7 +55,7 @@
       language-code="en"
       max-query-length="-1">
       <df-messenger-chat-bubble
-        chat-title="Jio-Voice-Demo">
+        chat-title="Jio Haptik Virtual Advisor">
       </df-messenger-chat-bubble>
     </df-messenger>
 
@@ -64,14 +65,55 @@
         const micBtn = document.getElementById('mic-btn');
         const statusEl = document.getElementById('status');
 
-        if (window.location.protocol === 'file:') {
-            statusEl.textContent = "Opened via file:// — upload to GitHub Pages (https://) to connect to Dialogflow.";
+        let voiceMode = false;
+        let selectedVoice = null;
+
+        // Pick the most natural human-like neural voice available in the browser
+        function loadNaturalVoice() {
+            if (!('speechSynthesis' in window)) return;
+            const voices = window.speechSynthesis.getVoices();
+            if (!voices.length) return;
+
+            selectedVoice =
+                voices.find(v => /Neerja.*Natural/i.test(v.name)) ||
+                voices.find(v => /en-IN/i.test(v.lang) && /Natural|Online|Google/i.test(v.name)) ||
+                voices.find(v => /Natural|Online/i.test(v.name) && /en/i.test(v.lang)) ||
+                voices.find(v => /Google UK English Female/i.test(v.name)) ||
+                voices.find(v => /en-IN/i.test(v.lang)) ||
+                voices.find(v => /en/i.test(v.lang)) ||
+                voices[0];
         }
+
+        if ('speechSynthesis' in window) {
+            loadNaturalVoice();
+            window.speechSynthesis.onvoiceschanged = loadNaturalVoice;
+        }
+
+        // Clear previous conversation history on every page load/refresh
+        window.addEventListener('df-messenger-loaded', () => {
+            if (typeof dfMessenger.startNewSession === 'function') {
+                dfMessenger.startNewSession({ retainHistory: false });
+            }
+        });
+
+        // Switch back to silent text mode whenever the user opens or types in the chat bubble
+        window.addEventListener('df-chat-open-changed', (event) => {
+            if (event.detail?.isOpen) {
+                voiceMode = false;
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                }
+            }
+        });
+
+        window.addEventListener('df-user-input-entered', () => {
+            voiceMode = false;
+        });
 
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
         if (!SpeechRecognition) {
-            statusEl.textContent = "Voice recognition requires Google Chrome.";
+            statusEl.textContent = "Voice recognition requires Google Chrome or Microsoft Edge.";
             micBtn.disabled = true;
         } else {
             const recognition = new SpeechRecognition();
@@ -79,14 +121,17 @@
             recognition.interimResults = false;
 
             micBtn.addEventListener('click', () => {
+                voiceMode = true;
+
+                // Keep the chat panel closed during pure voice interactions
+                if (chatBubble && typeof chatBubble.closeChat === 'function') {
+                    chatBubble.closeChat();
+                }
+
                 if ('speechSynthesis' in window) {
                     window.speechSynthesis.cancel();
                     const unlock = new SpeechSynthesisUtterance('');
                     window.speechSynthesis.speak(unlock);
-                }
-
-                if (chatBubble && typeof chatBubble.openChat === 'function') {
-                    chatBubble.openChat();
                 }
 
                 recognition.start();
@@ -97,11 +142,12 @@
 
             recognition.onresult = (event) => {
                 const transcript = event.results[0][0].transcript;
-                statusEl.textContent = `You said: "${transcript}" — waiting for advisor...`;
+                statusEl.textContent = `You said: "${transcript}" — thinking...`;
                 dfMessenger.sendRequest('query', transcript);
             };
 
             recognition.onerror = (event) => {
+                voiceMode = false;
                 statusEl.textContent = `Mic error: ${event.error}. Please allow microphone access and try again.`;
             };
 
@@ -112,6 +158,10 @@
         }
 
         window.addEventListener('df-response-received', (event) => {
+            // Only speak aloud if this turn was triggered via "Tap to Speak"
+            if (!voiceMode) return;
+            voiceMode = false;
+
             let replyText = '';
             const rawMessages = event.detail?.raw?.queryResult?.responseMessages || [];
             rawMessages.forEach((msg) => {
@@ -131,14 +181,20 @@
                 });
             }
 
-            if (replyText.trim()) {
-                statusEl.textContent = "Advisor replied.";
-                if ('speechSynthesis' in window) {
-                    window.speechSynthesis.cancel();
-                    const utterance = new SpeechSynthesisUtterance(replyText.trim());
-                    utterance.lang = 'en-IN';
-                    window.speechSynthesis.speak(utterance);
+            if (replyText.trim() && 'speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(replyText.trim());
+                if (selectedVoice) {
+                    utterance.voice = selectedVoice;
                 }
+                utterance.lang = 'en-IN';
+                utterance.rate = 0.96;
+                utterance.pitch = 1.02;
+                window.speechSynthesis.speak(utterance);
+                statusEl.textContent = "Advisor is speaking...";
+                utterance.onend = () => {
+                    statusEl.textContent = "Voice assistant ready";
+                };
             }
         });
     </script>
