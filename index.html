@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jio Haptik - Real Estate Voice Advisor</title>
+    <link rel="stylesheet" href="https://www.gstatic.com/dialogflow-console/fast/df-messenger/prod/v1/themes/df-messenger-default.css">
+    <script src="https://www.gstatic.com/dialogflow-console/fast/df-messenger/prod/v1/df-messenger.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f4f4f9;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            padding: 20px;
+            text-align: center;
+        }
+        h1 { color: #1a1a1a; margin-bottom: 10px; }
+        p { color: #555; max-width: 600px; line-height: 1.5; margin-bottom: 24px; }
+        #mic-btn {
+            background-color: #0b57d0;
+            color: white;
+            border: none;
+            padding: 14px 28px;
+            font-size: 16px;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+        }
+        #mic-btn.listening { background-color: #d93025; }
+        #status { margin-top: 12px; font-size: 14px; color: #333; font-weight: bold; }
+        df-messenger {
+            z-index: 999;
+            position: fixed;
+            bottom: 16px;
+            right: 16px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Jio Haptik Virtual Advisor</h1>
+    <p>Welcome to our 8,250-acre integrated township. Click <strong>Tap to Speak</strong> below to talk with the voice assistant, or use the chat widget in the bottom-right corner.</p>
+
+    <button id="mic-btn">Tap to Speak</button>
+    <div id="status">Voice assistant ready</div>
+
+    <df-messenger
+      project-id="g-records-retail-bot-501106"
+      agent-id="6d5fc246-b6c2-4ef2-8d28-5720aa0fb353"
+      language-code="en"
+      max-query-length="-1">
+      <df-messenger-chat-bubble
+        chat-title="Jio-Voice-Demo">
+      </df-messenger-chat-bubble>
+    </df-messenger>
+
+    <script>
+        const dfMessenger = document.querySelector('df-messenger');
+        const chatBubble = document.querySelector('df-messenger-chat-bubble');
+        const micBtn = document.getElementById('mic-btn');
+        const statusEl = document.getElementById('status');
+
+        if (window.location.protocol === 'file:') {
+            statusEl.textContent = "Opened via file:// — upload to GitHub Pages (https://) to connect to Dialogflow.";
+        }
+
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        if (!SpeechRecognition) {
+            statusEl.textContent = "Voice recognition requires Google Chrome.";
+            micBtn.disabled = true;
+        } else {
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'en-IN';
+            recognition.interimResults = false;
+
+            micBtn.addEventListener('click', () => {
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                    const unlock = new SpeechSynthesisUtterance('');
+                    window.speechSynthesis.speak(unlock);
+                }
+
+                if (chatBubble && typeof chatBubble.openChat === 'function') {
+                    chatBubble.openChat();
+                }
+
+                recognition.start();
+                micBtn.classList.add('listening');
+                micBtn.textContent = "Listening...";
+                statusEl.textContent = "Speak your question now...";
+            });
+
+            recognition.onresult = (event) => {
+                const transcript = event.results[0][0].transcript;
+                statusEl.textContent = `You said: "${transcript}" — waiting for advisor...`;
+                dfMessenger.sendRequest('query', transcript);
+            };
+
+            recognition.onerror = (event) => {
+                statusEl.textContent = `Mic error: ${event.error}. Please allow microphone access and try again.`;
+            };
+
+            recognition.onend = () => {
+                micBtn.classList.remove('listening');
+                micBtn.textContent = "Tap to Speak";
+            };
+        }
+
+        window.addEventListener('df-response-received', (event) => {
+            let replyText = '';
+            const rawMessages = event.detail?.raw?.queryResult?.responseMessages || [];
+            rawMessages.forEach((msg) => {
+                if (msg.text && Array.isArray(msg.text.text)) {
+                    replyText += msg.text.text.join(' ') + ' ';
+                }
+            });
+
+            if (!replyText.trim()) {
+                const fallbackMessages = event.detail?.data?.messages || event.detail?.messages || [];
+                fallbackMessages.forEach((msg) => {
+                    if (typeof msg.text === 'string') {
+                        replyText += msg.text + ' ';
+                    } else if (Array.isArray(msg.text)) {
+                        replyText += msg.text.join(' ') + ' ';
+                    }
+                });
+            }
+
+            if (replyText.trim()) {
+                statusEl.textContent = "Advisor replied.";
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                    const utterance = new SpeechSynthesisUtterance(replyText.trim());
+                    utterance.lang = 'en-IN';
+                    window.speechSynthesis.speak(utterance);
+                }
+            }
+        });
+    </script>
+</body>
+</html>
