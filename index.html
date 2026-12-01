@@ -4,6 +4,22 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Jio Haptik - Real Estate Virtual Advisor</title>
+    <script>
+        // Wipe cached Dialogflow session and chat history BEFORE df-messenger.js loads
+        (function clearDfStorage() {
+            try {
+                [sessionStorage, localStorage].forEach((store) => {
+                    Object.keys(store).forEach((key) => {
+                        if (key.toLowerCase().includes('df-messenger') || key.toLowerCase().includes('dialogflow')) {
+                            store.removeItem(key);
+                        }
+                    });
+                });
+            } catch (e) {
+                console.warn('Storage clear skipped:', e);
+            }
+        })();
+    </script>
     <link rel="stylesheet" href="https://www.gstatic.com/dialogflow-console/fast/df-messenger/prod/v1/themes/df-messenger-default.css">
     <script src="https://www.gstatic.com/dialogflow-console/fast/df-messenger/prod/v1/df-messenger.js"></script>
     <style>
@@ -65,10 +81,15 @@
         const micBtn = document.getElementById('mic-btn');
         const statusEl = document.getElementById('status');
 
+        // Assign a brand-new session ID on every page load
+        const freshSessionId = (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : 'session-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        dfMessenger.setAttribute('session-id', freshSessionId);
+
         let voiceMode = false;
         let selectedVoice = null;
 
-        // Pick the most natural human-like neural voice available in the browser
         function loadNaturalVoice() {
             if (!('speechSynthesis' in window)) return;
             const voices = window.speechSynthesis.getVoices();
@@ -89,14 +110,12 @@
             window.speechSynthesis.onvoiceschanged = loadNaturalVoice;
         }
 
-        // Clear previous conversation history on every page load/refresh
         window.addEventListener('df-messenger-loaded', () => {
             if (typeof dfMessenger.startNewSession === 'function') {
                 dfMessenger.startNewSession({ retainHistory: false });
             }
         });
 
-        // Switch back to silent text mode whenever the user opens or types in the chat bubble
         window.addEventListener('df-chat-open-changed', (event) => {
             if (event.detail?.isOpen) {
                 voiceMode = false;
@@ -123,7 +142,6 @@
             micBtn.addEventListener('click', () => {
                 voiceMode = true;
 
-                // Keep the chat panel closed during pure voice interactions
                 if (chatBubble && typeof chatBubble.closeChat === 'function') {
                     chatBubble.closeChat();
                 }
@@ -158,7 +176,6 @@
         }
 
         window.addEventListener('df-response-received', (event) => {
-            // Only speak aloud if this turn was triggered via "Tap to Speak"
             if (!voiceMode) return;
             voiceMode = false;
 
@@ -170,33 +187,4 @@
                 }
             });
 
-            if (!replyText.trim()) {
-                const fallbackMessages = event.detail?.data?.messages || event.detail?.messages || [];
-                fallbackMessages.forEach((msg) => {
-                    if (typeof msg.text === 'string') {
-                        replyText += msg.text + ' ';
-                    } else if (Array.isArray(msg.text)) {
-                        replyText += msg.text.join(' ') + ' ';
-                    }
-                });
-            }
-
-            if (replyText.trim() && 'speechSynthesis' in window) {
-                window.speechSynthesis.cancel();
-                const utterance = new SpeechSynthesisUtterance(replyText.trim());
-                if (selectedVoice) {
-                    utterance.voice = selectedVoice;
-                }
-                utterance.lang = 'en-IN';
-                utterance.rate = 0.96;
-                utterance.pitch = 1.02;
-                window.speechSynthesis.speak(utterance);
-                statusEl.textContent = "Advisor is speaking...";
-                utterance.onend = () => {
-                    statusEl.textContent = "Voice assistant ready";
-                };
-            }
-        });
-    </script>
-</body>
-</html>
+            if
