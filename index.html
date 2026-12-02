@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Jio Haptik - Real Estate Virtual Advisor</title>
     <script>
-        // Clear cached Dialogflow session and chat history before df-messenger loads
         (function clearDfStorage() {
             try {
                 [sessionStorage, localStorage].forEach((store) => {
@@ -30,10 +29,11 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            height: 100vh;
+            min-height: 100vh;
             margin: 0;
             padding: 20px;
             text-align: center;
+            box-sizing: border-box;
         }
         h1 { color: #1a1a1a; margin-bottom: 10px; }
         p { color: #555; max-width: 600px; line-height: 1.5; margin-bottom: 24px; }
@@ -50,6 +50,20 @@
         }
         #mic-btn.listening { background-color: #d93025; }
         #status { margin-top: 14px; font-size: 14px; color: #333; font-weight: bold; max-width: 540px; }
+        #voice-reply {
+            display: none;
+            margin-top: 16px;
+            padding: 14px 18px;
+            max-width: 560px;
+            background: #ffffff;
+            border: 1px solid #dce3ec;
+            border-radius: 12px;
+            color: #1f2937;
+            font-size: 14px;
+            line-height: 1.5;
+            text-align: left;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+        }
         df-messenger {
             z-index: 999;
             position: fixed;
@@ -64,6 +78,7 @@
 
     <button id="mic-btn">Tap to Speak</button>
     <div id="status">Initializing voice assistant...</div>
+    <div id="voice-reply"></div>
 
     <df-messenger
       project-id="g-records-retail-bot-501106"
@@ -80,11 +95,14 @@
         const chatBubble = document.querySelector('df-messenger-chat-bubble');
         const micBtn = document.getElementById('mic-btn');
         const statusEl = document.getElementById('status');
+        const voiceReplyEl = document.getElementById('voice-reply');
 
         let widgetInitialized = false;
         let voiceMode = false;
         let isListening = false;
-        let selectedVoice = null;
+        let preferredVoice = null;
+        let localFallbackVoice = null;
+        let speechQueueId = 0;
 
         function markWidgetReady() {
             if (widgetInitialized) return;
@@ -95,7 +113,6 @@
             }
         }
 
-        // Detect readiness immediately even if df-messenger-loaded already fired
         if (typeof dfMessenger.sendRequest === 'function') {
             markWidgetReady();
         } else if (window.customElements && customElements.whenDefined) {
@@ -105,37 +122,79 @@
         }
         window.addEventListener('df-messenger-loaded', markWidgetReady);
 
-        function loadNaturalVoice() {
+        function loadVoices() {
             if (!('speechSynthesis' in window)) return;
             const voices = window.speechSynthesis.getVoices();
             if (!voices.length) return;
 
-            selectedVoice =
+            preferredVoice =
                 voices.find(v => /en-IN/i.test(v.lang) && /Google|Natural/i.test(v.name)) ||
                 voices.find(v => /Google UK English Female/i.test(v.name)) ||
                 voices.find(v => /en-IN/i.test(v.lang)) ||
                 voices.find(v => /^en[-_]/i.test(v.lang)) ||
                 voices[0];
+
+            localFallbackVoice =
+                voices.find(v => v.localService && /en-IN/i.test(v.lang)) ||
+                voices.find(v => v.localService && /^en[-_]/i.test(v.lang)) ||
+                voices.find(v => v.localService) ||
+                null;
         }
 
         if ('speechSynthesis' in window) {
-            loadNaturalVoice();
-            window.speechSynthesis.onvoiceschanged = loadNaturalVoice;
+            loadVoices();
+            window.speechSynthesis.onvoiceschanged = loadVoices;
         }
 
-        function speakText(text) {
-            if (!('speechSynthesis' in window) || !text) return;
+        function splitIntoChunks(text) {
+            const sentences = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
+            const chunks = [];
+            let current = '';
 
-            if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-                window.speechSynthesis.cancel();
+            sentences.forEach((sentence) => {
+                const clean = sentence.trim();
+                if (!clean) return;
+                if ((current + ' ' + clean).trim().length <= 160) {
+                    current = (current + ' ' + clean).trim();
+                } else {
+                    if (current) chunks.push(current);
+                    current = clean;
+                }
+            });
+            if (current) chunks.push(current);
+            return chunks;
+        }
+
+        function speakText(text, forceLocal = false) {
+            if (!text) return;
+
+            voiceReplyEl.textContent = "Advisor: " + text;
+            voiceReplyEl.style.display = "block";
+
+            if (!('speechSynthesis' in window)) {
+                statusEl.textContent = "Voice assistant ready";
+                return;
             }
 
-            setTimeout(() => {
+            const currentRunId = ++speechQueueId;
+            window.speechSynthesis.cancel();
+
+            const chunks = splitIntoChunks(text);
+            const activeVoice = forceLocal ? localFallbackVoice : (preferredVoice || localFallbackVoice);
+            let index = 0;
+
+            function speakNextChunk() {
+                if (currentRunId !== speechQueueId) return;
+                if (index >= chunks.length) {
+                    statusEl.textContent = "Voice assistant ready";
+                    return;
+                }
+
                 window.speechSynthesis.resume();
-                const utterance = new SpeechSynthesisUtterance(text);
-                if (selectedVoice) {
-                    utterance.voice = selectedVoice;
-                    utterance.lang = selectedVoice.lang;
+                const utterance = new SpeechSynthesisUtterance(chunks[index]);
+                if (activeVoice) {
+                    utterance.voice = activeVoice;
+                    utterance.lang = activeVoice.lang;
                 } else {
                     utterance.lang = 'en-IN';
                 }
@@ -143,17 +202,31 @@
                 utterance.pitch = 1.0;
 
                 utterance.onstart = () => {
-                    statusEl.textContent = "Advisor is speaking...";
+                    if (currentRunId === speechQueueId) {
+                        statusEl.textContent = "Advisor is speaking...";
+                    }
                 };
+
                 utterance.onend = () => {
-                    statusEl.textContent = "Voice assistant ready";
+                    if (currentRunId !== speechQueueId) return;
+                    index++;
+                    speakNextChunk();
                 };
-                utterance.onerror = (err) => {
-                    statusEl.textContent = "Audio playback blocked (" + err.error + "). Click anywhere on the page and try again.";
+
+                utterance.onerror = () => {
+                    if (currentRunId !== speechQueueId) return;
+                    // Retry automatically with offline OS voice if cloud TTS is blocked by firewall
+                    if (!forceLocal && localFallbackVoice && localFallbackVoice !== activeVoice) {
+                        speakText(text, true);
+                    } else {
+                        statusEl.textContent = "Voice assistant ready";
+                    }
                 };
 
                 window.speechSynthesis.speak(utterance);
-            }, 60);
+            }
+
+            setTimeout(speakNextChunk, 60);
         }
 
         window.addEventListener('df-messenger-error', (event) => {
@@ -165,6 +238,8 @@
         window.addEventListener('df-chat-open-changed', (event) => {
             if (event.detail && event.detail.isOpen) {
                 voiceMode = false;
+                speechQueueId++;
+                voiceReplyEl.style.display = "none";
                 if ('speechSynthesis' in window) {
                     window.speechSynthesis.cancel();
                 }
@@ -193,12 +268,13 @@
                 }
 
                 voiceMode = true;
+                speechQueueId++;
 
                 if (chatBubble && typeof chatBubble.closeChat === 'function') {
                     chatBubble.closeChat();
                 }
 
-                if ('speechSynthesis' in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+                if ('speechSynthesis' in window) {
                     window.speechSynthesis.cancel();
                 }
 
@@ -236,9 +312,9 @@
             recognition.onerror = (event) => {
                 voiceMode = false;
                 if (event.error === 'not-allowed') {
-                    statusEl.textContent = "Microphone blocked. Click the tune icon in Chrome's address bar and set Microphone to Allow.";
+                    statusEl.textContent = "Microphone blocked. Allow microphone permission in your browser and try again.";
                 } else if (event.error === 'no-speech') {
-                    statusEl.textContent = "No speech detected. Check your laptop mic and speak closer.";
+                    statusEl.textContent = "No speech detected. Please speak closer to the mic.";
                 } else {
                     statusEl.textContent = `Mic error: ${event.error}. Please try again.`;
                 }
